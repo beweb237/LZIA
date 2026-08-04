@@ -9,6 +9,8 @@
   <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
   <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <!-- jsPDF : génération du rapport PDF téléchargeable -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body, #root { height: 100%; }
@@ -423,6 +425,247 @@ Génère ce JSON exact:
     }
     setLoading(false);
     setScreen("report");
+  };
+
+  // ── GÉNÉRATION DU RAPPORT PDF ─────────────────────────────────────────────
+  const [pdfBusy, setPdfBusy] = useState(false);
+
+  const generatePDF = () => {
+    if (!report || !window.jspdf) return;
+    setPdfBusy(true);
+    try {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: "mm", format: "a4" });
+      const pageW = 210, pageH = 297, margin = 16, contentW = pageW - margin * 2;
+      let y = margin, page = 1;
+
+      const hex2rgb = (hex) => { const v = String(hex).replace("#", ""); return [parseInt(v.slice(0,2),16), parseInt(v.slice(2,4),16), parseInt(v.slice(4,6),16)]; };
+      const DARK = hex2rgb("#0a1628"), CYAN = hex2rgb("#00d4ff");
+
+      const riskLevel = report.gs < 30 ? "CRITIQUE" : report.gs < 55 ? "ÉLEVÉ" : report.gs < 75 ? "MODÉRÉ" : "FAIBLE";
+      const riskHex   = report.gs < 30 ? "#ef4444" : report.gs < 55 ? "#f97316" : report.gs < 75 ? "#eab308" : "#22c55e";
+      const dateStr = new Date().toLocaleDateString(lang === "en" ? "en-GB" : "fr-FR", { day:"2-digit", month:"long", year:"numeric" });
+
+      const footer = () => {
+        doc.setDrawColor(220,220,220); doc.line(margin, pageH-13, pageW-margin, pageH-13);
+        doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(140,140,140);
+        doc.text("LZCONSULTING · LZIA — Rapport confidentiel", margin, pageH-9);
+        doc.text(`${org.name || ""} · Page ${page}`, pageW-margin, pageH-9, { align:"right" });
+      };
+      const newPage = () => { footer(); doc.addPage(); page++; y = margin; };
+      const checkSpace = (h) => { if (y + h > pageH - 20) newPage(); };
+
+      const sectionTitle = (num, title, color="#00d4ff") => {
+        checkSpace(14);
+        doc.setFillColor(...hex2rgb(color)); doc.rect(margin, y, 3, 6, "F");
+        doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.setTextColor(...hex2rgb(color));
+        doc.text(`${num} · ${title}`, margin+6, y+5);
+        y += 11; doc.setTextColor(0,0,0);
+      };
+      const label = (txt, color="#666666") => {
+        checkSpace(6);
+        doc.setFont("helvetica","bold"); doc.setFontSize(7.5); doc.setTextColor(...hex2rgb(color));
+        doc.text(String(txt).toUpperCase(), margin, y); y += 4.8;
+      };
+      const paragraph = (txt, opts={}) => {
+        doc.setFont("helvetica", opts.italic ? "italic" : "normal"); doc.setFontSize(opts.size||9.5);
+        doc.setTextColor(...(opts.color||[45,45,45]));
+        const lines = doc.splitTextToSize(String(txt||"—"), contentW);
+        checkSpace(lines.length*4.6+3);
+        doc.text(lines, margin, y); y += lines.length*4.6 + (opts.gap ?? 5);
+      };
+      const bulletList = (items, color=[70,70,70]) => {
+        doc.setFont("helvetica","normal"); doc.setFontSize(9);
+        (items||[]).forEach(it => {
+          const lines = doc.splitTextToSize(`•  ${it}`, contentW-2);
+          checkSpace(lines.length*4.4+1);
+          doc.setTextColor(...color);
+          doc.text(lines, margin+1, y); y += lines.length*4.4+1;
+        });
+        y += 3;
+      };
+      const card = (h) => { checkSpace(h+3); doc.setFillColor(247,248,250); doc.roundedRect(margin, y, contentW, h, 2, 2, "F"); };
+
+      // ── PAGE DE COUVERTURE ──────────────────────────────────────────────
+      doc.setFillColor(...DARK); doc.rect(0, 0, pageW, 55, "F");
+      doc.setFont("helvetica","bold"); doc.setFontSize(9); doc.setTextColor(...CYAN);
+      doc.text("LZCONSULTING", margin, 18);
+      doc.setFontSize(34); doc.setTextColor(255,255,255); doc.text("LZIA", margin, 34);
+      doc.setFont("helvetica","normal"); doc.setFontSize(10);
+      doc.text("Intelligence Artificielle d'Analyse des Risques Convergente", margin, 43);
+      doc.setFontSize(7.5); doc.setTextColor(170,215,255);
+      doc.text("EBIOS RM · ISO 27001 · ISO 31000 · NIS2 · ISPS · OACI/ICAO · ANSSI", margin, 49);
+
+      y = 66; doc.setTextColor(0,0,0);
+      doc.setFont("helvetica","bold"); doc.setFontSize(15); doc.text(org.name || "—", margin, y); y += 8;
+      doc.setFont("helvetica","normal"); doc.setFontSize(9.5); doc.setTextColor(90,90,90);
+      [["Secteur", org.sector], ["Taille", org.size], ["Pays / Région", org.country], ["Infrastructure", org.infra], ["Date du rapport", dateStr]]
+        .forEach(([k,v]) => { doc.text(`${k} : ${v || "—"}`, margin, y); y += 5.6; });
+
+      y += 5;
+      doc.setFillColor(...hex2rgb(riskHex)); doc.roundedRect(margin, y, contentW, 24, 2, 2, "F");
+      doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(8.5);
+      doc.text("SCORE GLOBAL", margin+7, y+9);
+      doc.setFontSize(21); doc.text(`${report.gs}/100`, margin+7, y+19);
+      doc.setFontSize(11); doc.text(`Niveau de risque : ${riskLevel}`, margin+65, y+15);
+      y += 32;
+
+      doc.setTextColor(0,0,0);
+      const domains = [["Cybersécurité", report.cs, "#00d4ff"], ["Sûreté", report.ss, "#a78bfa"], ["Informationnel", report.is, "#34d399"]];
+      if (report.ts != null) domains.push(["Transport", report.ts, "#fb923c"]);
+      domains.forEach(([lbl, val, color]) => {
+        checkSpace(10);
+        doc.setFont("helvetica","normal"); doc.setFontSize(9.5); doc.setTextColor(60,60,60);
+        doc.text(lbl, margin, y+3);
+        doc.setFont("helvetica","bold"); doc.setTextColor(...hex2rgb(color));
+        doc.text(`${val}/100`, margin+contentW-14, y+3, { align:"right" });
+        doc.setFillColor(228,228,232); doc.roundedRect(margin, y+5.5, contentW, 2.4, 1, 1, "F");
+        doc.setFillColor(...hex2rgb(color)); doc.roundedRect(margin, y+5.5, contentW*(Math.max(val,2)/100), 2.4, 1, 1, "F");
+        y += 12;
+      });
+
+      newPage();
+
+      // ── 01 · SYNTHÈSE ─────────────────────────────────────────────────
+      sectionTitle("01", "SYNTHÈSE");
+      paragraph(report.synthese, { size:10 });
+
+      // ── 02 · SOCLE DE SÉCURITÉ ───────────────────────────────────────
+      if (report.socle_securite) {
+        sectionTitle("02", "SOCLE DE SÉCURITÉ");
+        label(`Niveau : ${report.socle_securite.niveau || ""}`, riskHex);
+        paragraph(report.socle_securite.description);
+        if (report.socle_securite.controles_solides?.length)  { label("Contrôles solides", "#22c55e");  bulletList(report.socle_securite.controles_solides, [30,120,70]); }
+        if (report.socle_securite.controles_partiels?.length) { label("Contrôles partiels", "#f97316"); bulletList(report.socle_securite.controles_partiels, [180,100,20]); }
+        if (report.socle_securite.controles_absents?.length)  { label("Contrôles absents", "#ef4444");  bulletList(report.socle_securite.controles_absents, [180,40,40]); }
+      }
+
+      // ── 03 · CADRAGE ÉCOSYSTÈME ──────────────────────────────────────
+      if (report.cadrage_ecosysteme) {
+        sectionTitle("03", "CADRAGE ÉCOSYSTÈME");
+        paragraph(report.cadrage_ecosysteme.description);
+        if (report.cadrage_ecosysteme.menaces_sectorielles?.length)  { label("Menaces sectorielles");  bulletList(report.cadrage_ecosysteme.menaces_sectorielles); }
+        if (report.cadrage_ecosysteme.interdependances?.length)      { label("Interdépendances");      bulletList(report.cadrage_ecosysteme.interdependances); }
+        if (report.cadrage_ecosysteme.exposition_geopolitique)       { label("Exposition géopolitique"); paragraph(report.cadrage_ecosysteme.exposition_geopolitique); }
+      }
+
+      // ── 04 · PARTIES PRENANTES ───────────────────────────────────────
+      if (report.parties_prenantes?.length) {
+        sectionTitle("04", "PARTIES PRENANTES");
+        report.parties_prenantes.forEach(p => {
+          const lines = doc.splitTextToSize(p.description || "", contentW-6);
+          const h = 11 + lines.length*4.2;
+          card(h);
+          doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(20,20,20);
+          doc.text(p.categorie || "", margin+4, y+7);
+          doc.setFontSize(7.5); doc.setTextColor(...hex2rgb(rC(p.niveau_risque)));
+          doc.text(String(p.niveau_risque||"").toUpperCase(), margin+contentW-4, y+7, { align:"right" });
+          doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.setTextColor(80,80,80);
+          doc.text(lines, margin+4, y+12);
+          y += h + 4;
+        });
+      }
+
+      // ── 05 · CHEMINS D'ATTAQUE ───────────────────────────────────────
+      if (report.chemins_attaque?.length) {
+        sectionTitle("05", "CHEMINS D'ATTAQUE", "#ef4444");
+        report.chemins_attaque.forEach((ca, i) => {
+          const kc = doc.splitTextToSize(`Kill chain : ${ca.progression||""}`, contentW-6);
+          const vc = doc.splitTextToSize(`Vecteur : ${ca.vecteur||""}`, contentW-6);
+          const ic = doc.splitTextToSize(`Impact : ${ca.impact_final||""}`, contentW-6);
+          const h = 10 + (vc.length+ic.length+kc.length)*4.2 + (ca.mitre?4.5:0);
+          card(h);
+          doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(180,30,30);
+          doc.text(`#${i+1}  ${ca.scenario||""}`, margin+4, y+7);
+          doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(70,70,70);
+          let yy = y+12;
+          doc.text(vc, margin+4, yy); yy += vc.length*4.2;
+          doc.text(ic, margin+4, yy); yy += ic.length*4.2;
+          doc.setTextColor(150,30,30);
+          doc.text(kc, margin+4, yy); yy += kc.length*4.2;
+          if (ca.mitre) { doc.setFontSize(7.5); doc.setTextColor(99,102,241); doc.text(`MITRE ATT&CK : ${ca.mitre}`, margin+4, yy); }
+          doc.setFontSize(7); doc.setTextColor(...hex2rgb(rC(ca.probabilite)));
+          doc.text(`P: ${ca.probabilite}`, margin+contentW-4, y+7, { align:"right" });
+          y += h + 4;
+        });
+      }
+
+      // ── 06 · RISQUES CRITIQUES ───────────────────────────────────────
+      if (report.risques_critiques?.length) {
+        sectionTitle("06", "RISQUES CRITIQUES", "#ef4444");
+        report.risques_critiques.forEach(r => {
+          const lines = doc.splitTextToSize(r.impact || "", contentW-6);
+          const h = 9 + lines.length*4.2;
+          card(h);
+          doc.setFont("helvetica","bold"); doc.setFontSize(9); doc.setTextColor(20,20,20);
+          doc.text(`[${r.domaine||""}] ${r.risque||""}`, margin+4, y+6.5);
+          doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(90,90,90);
+          doc.text(lines, margin+4, y+11.5);
+          y += h + 4;
+        });
+      }
+
+      // ── 07 · CONVERGENCES ────────────────────────────────────────────
+      if (report.convergences) { sectionTitle("07", "CONVERGENCES", "#818cf8"); paragraph(report.convergences); }
+
+      // ── 08 · RECOMMANDATIONS ─────────────────────────────────────────
+      if (report.recommandations?.length) {
+        sectionTitle("08", "RECOMMANDATIONS");
+        report.recommandations.forEach(r => {
+          const lines = doc.splitTextToSize(r.action || "", contentW-6);
+          const h = 10 + lines.length*4.2;
+          card(h);
+          doc.setFont("helvetica","bold"); doc.setFontSize(7.5); doc.setTextColor(...hex2rgb(pC(r.priorite)));
+          doc.text(`${r.priorite}  ·  ${r.delai||""}  ·  ${r.domaine||""}`, margin+4, y+6);
+          doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.setTextColor(60,60,60);
+          doc.text(lines, margin+4, y+11);
+          y += h + 4;
+        });
+      }
+
+      // ── 09 · PRÉCONISATIONS ──────────────────────────────────────────
+      if (report.preconisations) {
+        sectionTitle("09", "PRÉCONISATIONS", "#fb923c");
+        [["immediates","Immédiat","#ef4444"],["court_terme","Court terme","#f97316"],["long_terme","Long terme","#eab308"],["formation","Formation","#34d399"],["investissements","Investissements","#818cf8"]]
+          .forEach(([key,lbl,color]) => { if (report.preconisations[key]?.length) { label(lbl, color); bulletList(report.preconisations[key]); } });
+      }
+
+      // ── 10 · CONFORMITÉ ──────────────────────────────────────────────
+      if (report.conformite?.length) {
+        sectionTitle("10", "CONFORMITÉ");
+        report.conformite.forEach(cf => {
+          checkSpace(9);
+          doc.setFont("helvetica","bold"); doc.setFontSize(7.5); doc.setTextColor(...hex2rgb(sC(cf.statut)));
+          doc.text(String(cf.statut||"").toUpperCase(), margin, y);
+          doc.setTextColor(20,20,20); doc.setFontSize(8.5);
+          doc.text(String(cf.ref||""), margin+32, y);
+          doc.setFont("helvetica","normal"); doc.setTextColor(90,90,90); doc.setFontSize(8.5);
+          const lines = doc.splitTextToSize(cf.obs || "", contentW-70);
+          doc.text(lines, margin+70, y);
+          y += Math.max(lines.length*4.2, 5) + 3;
+        });
+      }
+
+      // ── 11 · CONCLUSIONS & VERDICT ───────────────────────────────────
+      if (report.conclusions) {
+        sectionTitle("11", "CONCLUSIONS & VERDICT", "#00d4ff");
+        label(`Urgence : ${report.conclusions.urgence || ""}`, uC(report.conclusions.urgence));
+        paragraph(report.conclusions.verdict, { italic:true });
+        if (report.conclusions.points_forts?.length)  { label("Points forts", "#22c55e");  bulletList(report.conclusions.points_forts, [30,120,70]); }
+        if (report.conclusions.points_faibles?.length){ label("Points faibles", "#ef4444"); bulletList(report.conclusions.points_faibles, [180,40,40]); }
+        if (report.conclusions.roadmap)   { label("Roadmap 12 mois"); paragraph(report.conclusions.roadmap); }
+        if (report.conclusions.next_step) { label("Prochaine étape (30 jours)"); paragraph(`→ ${report.conclusions.next_step}`); }
+        if (report.conclusions.message)   { label("Message LZCONSULTING", "#00d4ff"); paragraph(report.conclusions.message); }
+      }
+
+      footer();
+      const safeName = (org.name || "organisation").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+      doc.save(`LZIA-Rapport-${safeName}-${new Date().toISOString().slice(0,10)}.pdf`);
+    } catch (e) {
+      console.error("Erreur génération PDF :", e);
+      alert(lang === "en" ? "PDF generation failed. Please try again." : "La génération du PDF a échoué. Merci de réessayer.");
+    }
+    setPdfBusy(false);
   };
 
   // ── STYLES COMMUNS ─────────────────────────────────────────────────────────
@@ -842,8 +1085,11 @@ Génère ce JSON exact:
           )}
 
           <div style={{ display:"flex", gap:7, flexWrap:"wrap" }}>
+            <button onClick={generatePDF} disabled={pdfBusy} style={{ background:"linear-gradient(135deg,#00d4ff,#6366f1)", border:"none", color:"white", padding:"9px 20px", borderRadius:50, fontSize:11, fontFamily:GF, fontWeight:700, cursor:pdfBusy?"default":"pointer", display:"inline-flex", alignItems:"center", gap:5, opacity:pdfBusy?0.7:1 }}>
+              {pdfBusy ? "⏳" : "📄"} {pdfBusy ? (lang==="en"?"Generating…":"Génération…") : (lang==="en"?"Download PDF report":"Télécharger le rapport PDF")}
+            </button>
             <button onClick={() => { setScreen("quiz"); setStep(0); setReport(null); setAnswers({ cyber:Array(17).fill(null), surete:Array(17).fill(null), info:Array(17).fill(null), transport:Array(17).fill(null) }); setOrg({ name:"", sector:"", size:"", country:"", infra:"" }); }} style={{ background:"rgba(255,255,255,0.04)", border:"1px solid rgba(255,255,255,0.08)", color:"rgba(255,255,255,0.45)", padding:"9px 18px", borderRadius:50, fontSize:11, cursor:"pointer", fontFamily:GF }}>{ui.newAnalysis}</button>
-            <a href="mailto:contact@lz-consulting.fr" style={{ background:"linear-gradient(135deg,#00d4ff,#6366f1)", border:"none", color:"white", padding:"9px 20px", borderRadius:50, fontSize:11, fontFamily:GF, fontWeight:700, textDecoration:"none", display:"inline-flex", alignItems:"center", gap:4 }}>✉ {ui.result.contact}</a>
+            <a href="mailto:contact@lz-consulting.fr" style={{ background:"rgba(255,255,255,0.05)", border:"1px solid rgba(255,255,255,0.1)", color:"rgba(255,255,255,0.6)", padding:"9px 20px", borderRadius:50, fontSize:11, fontFamily:GF, fontWeight:700, textDecoration:"none", display:"inline-flex", alignItems:"center", gap:4 }}>✉ {ui.result.contact}</a>
           </div>
         </div>
       </div>
